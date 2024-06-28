@@ -1,0 +1,19 @@
+apiVersion : apps/v1
+kind: Deployment
+metadata:
+  name: devzhukprod 
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: devzhukprod
+  template:
+    metadata:
+      labels:
+        app: devzhukprod 
+    spec:
+      containers:
+        - name: devzhukprod 
+          image: vzpersonalacrsweden.azurecr.io/devzhukprod
+          ports:
+          - containerPort: 8081
