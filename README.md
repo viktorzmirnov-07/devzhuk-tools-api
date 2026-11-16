@@ -1,20 +1,21 @@
-# Introduction 
-TODO: Give a short introduction of your project. Let this section explain the objectives or the motivation behind this project. 
+# DevZhuk API
 
-# Getting Started
-TODO: Guide users through getting your code up and running on their own system. In this section you can talk about:
-1.	Installation process
-2.	Software dependencies
-3.	Latest releases
-4.	API references
+ASP.NET Core 11 API with Swagger UI. Requires .NET SDK 11.0.100 or a newer stable .NET 11 SDK (see `global.json`).
 
-# Build and Test
-TODO: Describe and show how to build your code and run the tests. 
+```powershell
+dotnet build DevZhuk.API/DevZhuk.API.csproj
+dotnet run --project DevZhuk.API/DevZhuk.API.csproj --launch-profile http
+```
 
-# Contribute
-TODO: Explain how other users and developers can contribute to make your code better. 
+Swagger: http://localhost:5078/swagger
 
-If you want to learn more about creating good readme files then refer the following [guidelines](https://docs.microsoft.com/en-us/azure/devops/repos/git/create-a-readme?view=azure-devops). You can also seek inspiration from the below readme files:
-- [ASP.NET Core](https://github.com/aspnet/Home)
-- [Visual Studio Code](https://github.com/Microsoft/vscode)
-- [Chakra Core](https://github.com/Microsoft/ChakraCore)
+Example endpoint: http://localhost:5078/WeatherForecast
+
+On this workstation, the SDK is installed alongside the repositories. Before running dotnet in a new PowerShell session:
+
+```powershell
+$env:DOTNET_ROOT = 'D:\Projects\devzhuk\.dotnet'
+$env:PATH = "$env:DOTNET_ROOT;" + $env:PATH
+```
+
+Docker build and runtime images target .NET 11. Azure pipeline YAML files were intentionally left unchanged.
