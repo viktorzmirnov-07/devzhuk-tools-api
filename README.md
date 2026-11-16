@@ -29,6 +29,10 @@ The defaults for the database and login are `devzhuk` and `devzhuk_app`. Configu
 
 The poker API is under `/api/poker/rooms`. Players join using a room code and receive a bearer token for their seat. A close signal releases the seat after an eight-second grace period. If the browser cannot send the signal, the API expires the seat within roughly three minutes of its last heartbeat. The next player becomes host if the current host leaves. A room closes when its last seat goes away and its counts remain available.
 
+Rejoining from the same browser profile resumes the existing seat, token, vote, and host role. Display names are not identities: different browser profiles may use the same name. Rejoins do not increase player-session metrics, and an existing player can resume even when the room is full. An explicit leave releases the seat across that user's tabs.
+
+Run the room-entry regression against a local API and test database with `POKER_TEST_API_URL` and `POKER_TEST_ADMIN_PASSWORD` set, using `node tests/room-rejoin.cjs`. The test refuses non-local servers and removes its test seats afterward.
+
 The dashboard at [devzhuk.com/dashboard](https://devzhuk.com/dashboard) reads `/api/admin/metrics` server-side. The metrics API uses HTTP Basic authentication with username `admin` and the configured metrics password. Unique users count participating browser profiles identified by a signed API cookie.
 
 ## Azure setup for a future deployment

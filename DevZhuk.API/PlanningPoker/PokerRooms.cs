@@ -5,7 +5,7 @@ using NpgsqlTypes;
 
 namespace DevZhuk.API.PlanningPoker;
 
-public sealed class PokerRooms(NpgsqlDataSource dataSource)
+public sealed class PokerRooms(NpgsqlDataSource dataSource, PokerVisitor visitors)
 {
     internal async Task<JoinedRoom> Create(
         string name, string gameName, string[] deck, bool autoReveal, Guid visitor, CancellationToken cancellationToken)
@@ -22,7 +22,7 @@ public sealed class PokerRooms(NpgsqlDataSource dataSource)
                 Deck = deck,
                 AutoReveal = autoReveal
             };
-            var joined = room.Join(name);
+            var joined = room.Join(name, visitor, visitors.ProtectSession);
             await using var insert = new NpgsqlCommand("""
                 INSERT INTO planning_poker.rooms (code, state, next_presence_expiry)
                 VALUES (@code, @state, @expiry)
@@ -62,14 +62,14 @@ public sealed class PokerRooms(NpgsqlDataSource dataSource)
 
         var previousVersion = room.Version;
         room.RemoveInactivePlayers();
-        var versionAfterPruning = room.Version;
+        var playersAfterPruning = room.Players.Count;
         var previouslyRevealed = room.Revealed;
         var result = operation(room.Players.Count == 0 ? null : room);
 
         if (room.Version != previousVersion || room.PresenceChanged)
         {
             var revealed = !previouslyRevealed && room.Revealed;
-            var joined = joiningVisitor.HasValue && room.Version != versionAfterPruning;
+            var joined = joiningVisitor.HasValue && room.Players.Count > playersAfterPruning;
             var empty = room.Players.Count == 0;
             await using var update = new NpgsqlCommand("""
                 UPDATE planning_poker.rooms

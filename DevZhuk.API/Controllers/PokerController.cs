@@ -40,12 +40,19 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
         var name = ValidName(request.Name);
         if (name is null) return BadRequest(NameError);
 
+        var visitor = visitors.GetOrCreate(HttpContext);
         return await rooms.Access<IActionResult>(code, room =>
         {
             if (room is null) return MissingRoom();
+            if (room.FindVisitor(visitor) is { ProtectedSession: { } protectedSession } existing)
+            {
+                var token = visitors.RestoreSession(protectedSession);
+                room.RefreshPresence(existing);
+                return Ok(new JoinedRoom(room.Code, token, room.Snapshot(existing)));
+            }
             if (room.Players.Count >= 32) return Conflict(new { message = "This room is full." });
-            return Ok(room.Join(name));
-        }, HttpContext.RequestAborted, visitors.GetOrCreate(HttpContext));
+            return Ok(room.Join(name, visitor, visitors.ProtectSession));
+        }, HttpContext.RequestAborted, visitor);
     }
 
     [HttpGet("{code}")]
@@ -163,7 +170,14 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
             if (player is null)
                 return Unauthorized(new { message = "Your room session has ended. Join again to continue." });
 
-            if (disconnectAuthorization is null) room.RefreshPresence(player);
+            if (disconnectAuthorization is null)
+            {
+                room.RefreshPresence(player);
+                // Upgrade existing seats only after their bearer token proves ownership.
+                if (player.VisitorId is null)
+                    room.IdentifyVisitor(player, visitors.GetOrCreate(HttpContext),
+                        Request.Headers.Authorization.ToString()[7..], visitors.ProtectSession);
+            }
             return action(room, player);
         }, HttpContext.RequestAborted);
 

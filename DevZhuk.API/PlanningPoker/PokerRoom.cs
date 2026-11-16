@@ -32,13 +32,28 @@ internal sealed class PokerRoom
     [JsonIgnore]
     public bool PresenceChanged { get; private set; }
 
-    public JoinedRoom Join(string name)
+    public JoinedRoom Join(string name, Guid? visitor = null, Func<string, string>? protectSession = null)
     {
         var token = RandomNumberGenerator.GetHexString(64);
-        var player = new Player(NextPlayerId++, HashToken(token), name) { LastSeenAt = DateTimeOffset.UtcNow };
+        var player = new Player(NextPlayerId++, HashToken(token), name)
+        {
+            LastSeenAt = DateTimeOffset.UtcNow,
+            VisitorId = visitor,
+            ProtectedSession = protectSession?.Invoke(token)
+        };
         Players.Add(player);
         Version++;
         return new JoinedRoom(Code, token, Snapshot(player));
+    }
+
+    public Player? FindVisitor(Guid visitor) => Players.Find(player => player.VisitorId == visitor);
+
+    public void IdentifyVisitor(Player player, Guid visitor, string token, Func<string, string> protectSession)
+    {
+        if (player.VisitorId is not null || FindVisitor(visitor) is not null) return;
+        player.VisitorId = visitor;
+        player.ProtectedSession = protectSession(token);
+        PresenceChanged = true;
     }
 
     public Player? FindPlayer(string authorization)
@@ -123,6 +138,8 @@ internal sealed class Player(int id, string tokenHash, string name)
     public DateTimeOffset LastSeenAt { get; set; }
     public DateTimeOffset? DisconnectAfter { get; set; }
     public DateTimeOffset? LastChipTossAt { get; set; }
+    public Guid? VisitorId { get; set; }
+    public string? ProtectedSession { get; set; }
 }
 
 internal sealed record JoinedRoom(string Code, string Token, RoomSnapshot Room);

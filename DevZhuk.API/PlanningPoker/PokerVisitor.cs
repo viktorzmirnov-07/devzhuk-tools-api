@@ -6,7 +6,11 @@ namespace DevZhuk.API.PlanningPoker;
 public sealed class PokerVisitor(IDataProtectionProvider dataProtection, IWebHostEnvironment environment)
 {
     private readonly IDataProtector protector = dataProtection.CreateProtector("DevZhuk.PokerVisitor");
+    private readonly IDataProtector sessionProtector = dataProtection.CreateProtector("DevZhuk.PokerRoomSession");
     private readonly bool secure = !environment.IsDevelopment();
+
+    internal string ProtectSession(string token) => sessionProtector.Protect(token);
+    internal string RestoreSession(string protectedToken) => sessionProtector.Unprotect(protectedToken);
 
     internal Guid GetOrCreate(HttpContext context)
     {
