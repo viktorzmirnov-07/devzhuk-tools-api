@@ -1,79 +1,59 @@
-# Deploy to Azure Kubernetes Service
-# Build and push image to Azure Container Registry; Deploy to Azure Kubernetes Service
-# https://docs.microsoft.com/azure/devops/pipelines/languages/docker
-
 trigger:
-- main
+  batch: true
+  branches:
+    include:
+      - main
 
-resources:
-- repo: self
-
-variables:
-
-  # Container registry service connection established during pipeline creation
-  dockerRegistryServiceConnection: 'bbfd7e39-31fa-4265-8687-8b13b60c5ee6'
-  imageRepository: 'devzhukprod'
-  containerRegistry: 'vzpersonalacrsweden.azurecr.io'
-  dockerfilePath: '**/Dockerfile'
-  tag: '$(Build.BuildId)'
-  imagePullSecret: 'vzpersonalacrsweden133986ea-auth'
-
-  # Agent VM image name
-  vmImageName: 'ubuntu-latest'
-
+pool:
+  vmImage: ubuntu-latest
 
 stages:
-- stage: Build
-  displayName: Build stage
-  jobs:
-  - job: Build
-    displayName: Build
-    pool:
-      vmImage: $(vmImageName)
-    steps:
-    - task: Docker@2
-      displayName: Build and push an image to container registry
-      inputs:
-        command: buildAndPush
-        repository: $(imageRepository)
-        dockerfile: $(dockerfilePath)
-        containerRegistry: $(dockerRegistryServiceConnection)
-        tags: |
-          $(tag)
-
-    - upload: manifests
-      artifact: manifests
-
-- stage: Deploy
-  displayName: Deploy stage
-  dependsOn: Build
-
-  jobs:
-  - deployment: Deploy
-    displayName: Deploy
-    pool:
-      vmImage: $(vmImageName)
-    environment: 'api-1595.devzhuk-prod'
-    strategy:
-      runOnce:
-        deploy:
-          steps:
-          - task: KubernetesManifest@0
-            displayName: Create imagePullSecret
+  - stage: Build
+    jobs:
+      - job: BuildApi
+        steps:
+          - task: UseDotNet@2
+            displayName: Install the .NET SDK from global.json
             inputs:
-              action: createSecret
-              secretName: $(imagePullSecret)
-              dockerRegistryEndpoint: $(dockerRegistryServiceConnection)
+              useGlobalJson: true
 
-          - task: KubernetesManifest@0
-            displayName: Deploy to Kubernetes cluster
+          - bash: |
+              dotnet publish DevZhuk.API/DevZhuk.API.csproj \
+                --configuration Release \
+                --output "$(Build.ArtifactStagingDirectory)/publish"
+            displayName: Publish the API
+
+          - task: ArchiveFiles@2
+            displayName: Package the API
             inputs:
-              action: deploy
-              manifests: |
-                $(Pipeline.Workspace)/manifests/deployment.yml
-                $(Pipeline.Workspace)/manifests/service.yml
-              imagePullSecrets: |
-                $(imagePullSecret)
-              containers: |
-                $(containerRegistry)/$(imageRepository):$(tag)
+              rootFolderOrFile: $(Build.ArtifactStagingDirectory)/publish
+              includeRootFolder: false
+              archiveFile: $(Build.ArtifactStagingDirectory)/api.zip
 
+          - publish: $(Build.ArtifactStagingDirectory)/api.zip
+            artifact: app
+
+  - stage: Deploy
+    displayName: Deploy the API to App Service
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - job: DeployApi
+        steps:
+          - checkout: none
+          - download: current
+            artifact: app
+
+          - task: AzureCLI@2
+            displayName: Deploy and verify the API
+            inputs:
+              azureSubscription: devzhuk-api-deploy
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                az webapp deploy --resource-group devzhuk-rg --name devzhuk-api \
+                  --type zip --src-path "$(Pipeline.Workspace)/app/api.zip"
+                host="$(az webapp show --resource-group devzhuk-rg --name devzhuk-api --query defaultHostName -o tsv)"
+                curl --fail --silent --show-error --retry 6 --retry-all-errors --max-time 30 \
+                  "https://${host}/WeatherForecast" | jq -e 'type == "array" and length > 0' >/dev/null
