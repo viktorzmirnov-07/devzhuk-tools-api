@@ -1,3 +1,5 @@
+using DevZhuk.API.PlanningPoker;
+
 namespace DevZhuk.API;
 
 public class Program
@@ -9,6 +11,15 @@ public class Program
         // Add services to the container.
 
         builder.Services.AddControllers();
+        builder.Services.AddMemoryCache();
+        builder.Services.AddSingleton<PokerRooms>();
+        var pokerOrigin = builder.Configuration["Poker:AllowedOrigin"];
+        builder.Services.AddCors(options => options.AddPolicy("PlanningPoker", policy =>
+        {
+            if (!string.IsNullOrWhiteSpace(pokerOrigin))
+                policy.WithOrigins(pokerOrigin).WithHeaders("Authorization", "Content-Type")
+                    .WithMethods("GET", "POST", "PUT", "DELETE");
+        }));
         // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
         builder.Services.AddEndpointsApiExplorer();
         builder.Services.AddSwaggerGen();
@@ -24,6 +35,7 @@ public class Program
 
         app.UseHttpsRedirection();
 
+        app.UseCors();
         app.UseAuthorization();
 
 

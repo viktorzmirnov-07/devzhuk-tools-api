@@ -11,6 +11,8 @@ Swagger: http://localhost:5078/swagger
 
 Example endpoint: http://localhost:5078/WeatherForecast
 
+The multiplayer planning poker API is under `/api/poker/rooms`. Each room lives in the API process, expires after eight hours without requests, and is cleared when the API restarts. Use one API instance for shared rooms. A player can reload in the same tab to resume the session. When the host uses **Leave room**, the next player becomes host.
+
 On this workstation, the SDK is installed alongside the repositories. Before running dotnet in a new PowerShell session:
 
 ```powershell
