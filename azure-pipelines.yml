@@ -20,6 +20,7 @@ stages:
           - bash: |
               dotnet publish DevZhuk.API/DevZhuk.API.csproj \
                 --configuration Release \
+                --runtime linux-x64 --self-contained true \
                 --output "$(Build.ArtifactStagingDirectory)/publish"
             displayName: Publish the API
 
