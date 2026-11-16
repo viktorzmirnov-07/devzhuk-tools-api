@@ -29,7 +29,7 @@ The defaults for the database and login are `devzhuk` and `devzhuk_app`. Configu
 
 The poker API is under `/api/poker/rooms`. Players join using a room code and receive a bearer token for their seat. A close signal releases the seat after an eight-second grace period. If the browser cannot send the signal, the API expires the seat within roughly three minutes of its last heartbeat. The next player becomes host if the current host leaves. A room closes when its last seat goes away and its counts remain available.
 
-The dashboard at `http://localhost:5078/admin` uses HTTP Basic authentication with username `admin` and the configured metrics password. The same credentials protect `/api/admin/metrics`. Unique users count participating browser profiles identified by a signed API cookie.
+The dashboard at [devzhuk.com/dashboard](https://devzhuk.com/dashboard) reads `/api/admin/metrics` server-side. The metrics API uses HTTP Basic authentication with username `admin` and the configured metrics password. Unique users count participating browser profiles identified by a signed API cookie.
 
 ## Azure setup for a future deployment
 
@@ -45,4 +45,4 @@ The dashboard at `http://localhost:5078/admin` uses HTTP Basic authentication wi
 | `Admin__Password` | `@Microsoft.KeyVault(SecretUri=https://devzhuk-db-kv.vault.azure.net/secrets/site-access-password)` |
 | `Poker__AllowedOrigins` | `https://tools.devzhuk.com,https://devzhuk.com` |
 
-To rotate the metrics password, create a new version of `site-access-password` in Key Vault. Refresh the API's Key Vault references and restart the API so it reads the new password. Then verify that `https://api.devzhuk.com/admin` accepts it. The tools frontend is public.
+To rotate the metrics password, create a new version of `site-access-password` in Key Vault. Refresh the Key Vault references on both the API and the DevZhuk frontend and restart them so each reads the new password. Then check the dashboard from the private workspace. The tools frontend is public.
