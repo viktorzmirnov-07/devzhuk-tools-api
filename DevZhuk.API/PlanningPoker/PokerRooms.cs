@@ -1,80 +1,142 @@
 using System.Security.Cryptography;
-using Microsoft.Extensions.Caching.Memory;
+using System.Text.Json;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace DevZhuk.API.PlanningPoker;
 
-public sealed class PokerRooms(IMemoryCache cache)
+public sealed class PokerRooms(NpgsqlDataSource dataSource)
 {
-    private readonly object gate = new();
-
-    internal JoinedRoom Create(string name)
+    internal async Task<JoinedRoom> Create(
+        string name, string gameName, string[] deck, bool autoReveal, Guid visitor, CancellationToken cancellationToken)
     {
-        lock (gate)
-        {
-            string code;
-            do
-            {
-                code = RandomNumberGenerator.GetHexString(10);
-            } while (cache.TryGetValue(Key(code), out _));
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-            var room = new PokerRoom(code);
-            cache.Set(Key(code), room, new MemoryCacheEntryOptions
+        while (true)
+        {
+            var room = new PokerRoom
             {
-                SlidingExpiration = TimeSpan.FromHours(8)
-            });
-            return room.Join(name);
+                Code = RandomNumberGenerator.GetHexString(10),
+                GameName = gameName,
+                Deck = deck,
+                AutoReveal = autoReveal
+            };
+            var joined = room.Join(name);
+            await using var insert = new NpgsqlCommand("""
+                INSERT INTO planning_poker.rooms (code, state, next_presence_expiry)
+                VALUES (@code, @state, @expiry)
+                ON CONFLICT (code) DO NOTHING
+                """, connection, transaction);
+            insert.Parameters.AddWithValue("code", room.Code);
+            insert.Parameters.AddWithValue("state", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(room));
+            insert.Parameters.AddWithValue("expiry", room.NextPresenceExpiry());
+
+            if (await insert.ExecuteNonQueryAsync(cancellationToken) == 0) continue;
+
+            await RecordVisitor(connection, transaction, visitor, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return joined;
         }
     }
 
-    internal T Access<T>(string code, Func<PokerRoom?, T> operation)
+    internal async Task<T> Access<T>(
+        string code, Func<PokerRoom?, T> operation, CancellationToken cancellationToken, Guid? joiningVisitor = null)
     {
-        // Keep mutations and their snapshots atomic across concurrent requests.
-        lock (gate)
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var select = new NpgsqlCommand("""
+            SELECT state
+            FROM planning_poker.rooms
+            WHERE code = @code AND state IS NOT NULL
+            FOR UPDATE
+            """, connection, transaction);
+        select.Parameters.AddWithValue("code", code.ToUpperInvariant());
+
+        PokerRoom room;
+        await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
         {
-            return operation(cache.Get<PokerRoom>(Key(code)));
+            if (!await reader.ReadAsync(cancellationToken)) return operation(null);
+            room = JsonSerializer.Deserialize<PokerRoom>(reader.GetString(0))!;
         }
+
+        var previousVersion = room.Version;
+        room.RemoveInactivePlayers();
+        var versionAfterPruning = room.Version;
+        var previouslyRevealed = room.Revealed;
+        var result = operation(room.Players.Count == 0 ? null : room);
+
+        if (room.Version != previousVersion || room.PresenceChanged)
+        {
+            var revealed = !previouslyRevealed && room.Revealed;
+            var joined = joiningVisitor.HasValue && room.Version != versionAfterPruning;
+            var empty = room.Players.Count == 0;
+            await using var update = new NpgsqlCommand("""
+                UPDATE planning_poker.rooms
+                SET state = @state, next_presence_expiry = @expiry,
+                    player_sessions = player_sessions + @sessions,
+                    rounds_revealed = rounds_revealed + @rounds, votes_revealed = votes_revealed + @votes
+                WHERE code = @code
+                """, connection, transaction);
+            update.Parameters.AddWithValue("code", room.Code);
+            update.Parameters.AddWithValue("state", NpgsqlDbType.Jsonb, empty ? DBNull.Value : JsonSerializer.Serialize(room));
+            update.Parameters.AddWithValue("expiry", NpgsqlDbType.TimestampTz, empty ? DBNull.Value : room.NextPresenceExpiry());
+            update.Parameters.AddWithValue("sessions", joined ? 1 : 0);
+            update.Parameters.AddWithValue("rounds", revealed ? 1 : 0);
+            update.Parameters.AddWithValue("votes", revealed ? room.Players.Count(p => p.Vote is not null) : 0);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+
+            if (joined && joiningVisitor is { } visitor)
+                await RecordVisitor(connection, transaction, visitor, cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return result;
     }
 
-    internal void Remove(string code) => cache.Remove(Key(code));
-
-    private static string Key(string code) => "poker:" + code.ToUpperInvariant();
-}
-
-internal sealed class PokerRoom(string code)
-{
-    private int nextPlayerId = 1;
-
-    public List<Player> Players { get; } = [];
-    public int HostId => Players[0].Id;
-    public int Round { get; set; } = 1;
-    public string Story { get; set; } = "";
-    public bool Revealed { get; set; }
-    public long Version { get; set; }
-
-    public JoinedRoom Join(string name)
+    internal async Task RemoveInactivePlayers(CancellationToken cancellationToken)
     {
-        var player = new Player(nextPlayerId++, RandomNumberGenerator.GetHexString(64), name);
-        Players.Add(player);
-        Version++;
-        return new JoinedRoom(code, player.Token, Snapshot(player));
+        var dueRooms = new List<string>();
+        await using (var command = dataSource.CreateCommand("""
+            SELECT code FROM planning_poker.rooms WHERE next_presence_expiry <= statement_timestamp()
+            """))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+                dueRooms.Add(reader.GetString(0));
+        }
+
+        foreach (var code in dueRooms)
+            await Access<object?>(code, _ => null, cancellationToken);
     }
 
-    public RoomSnapshot Snapshot(Player player) => new(
-        code, Version, Round, Story, Revealed, HostId, player.Id, player.Vote,
-        Players.Select(p => new PlayerSnapshot(p.Id, p.Name, p.Vote is not null, Revealed ? p.Vote : null))
-            .ToArray());
+    internal async Task<PokerMetrics> GetMetrics(CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("""
+            SELECT count(*),
+                   count(*) FILTER (WHERE state IS NOT NULL),
+                   (SELECT count(*) FROM planning_poker.visitors),
+                   coalesce(sum(player_sessions), 0),
+                   coalesce(sum(rounds_revealed), 0),
+                   coalesce(sum(votes_revealed), 0)
+            FROM planning_poker.rooms
+            """);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return new PokerMetrics(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2),
+            reader.GetInt64(3), reader.GetInt64(4), reader.GetInt64(5));
+    }
+
+    private static async Task RecordVisitor(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid visitor, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO planning_poker.visitors (visitor_id) VALUES (@visitor) ON CONFLICT DO NOTHING
+            """, connection, transaction);
+        command.Parameters.AddWithValue("visitor", visitor);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
 }
 
-internal sealed class Player(int id, string token, string name)
-{
-    public int Id { get; } = id;
-    public string Token { get; } = token;
-    public string Name { get; set; } = name;
-    public string? Vote { get; set; }
-}
-
-internal sealed record JoinedRoom(string Code, string Token, RoomSnapshot Room);
-internal sealed record RoomSnapshot(
-    string Code, long Version, int Round, string Story, bool Revealed, int HostId,
-    int PlayerId, string? YourVote, PlayerSnapshot[] Players);
-internal sealed record PlayerSnapshot(int Id, string Name, bool HasVoted, string? Vote);
+internal sealed record PokerMetrics(long RoomsCreated, long ActiveRooms, long UniqueUsers,
+    long PlayerSessions, long RoundsRevealed, long VotesRevealed);

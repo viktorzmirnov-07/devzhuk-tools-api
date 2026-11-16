@@ -1,44 +1,58 @@
 using DevZhuk.API.PlanningPoker;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace DevZhuk.API.Controllers;
 
 [ApiController]
 [Route("api/poker/rooms")]
-[EnableCors("PlanningPoker")]
+[EnableCors("Frontend")]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
-public sealed class PokerController(PokerRooms rooms) : ControllerBase
+public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, PokerOrigins origins) : ControllerBase
 {
-    private static readonly HashSet<string> Cards = ["0", "1", "2", "3", "5", "8", "13", "21", "?", "☕"];
     private static readonly object NameError = new { message = "Enter a name between 1 and 40 characters." };
 
     [HttpPost]
-    public IActionResult Create(NameRequest request)
-    {
-        var name = ValidName(request.Name);
-        return name is null ? BadRequest(NameError) : Ok(rooms.Create(name));
-    }
-
-    [HttpPost("{code}/join")]
-    public IActionResult Join(string code, NameRequest request)
+    [EnableRateLimiting("RoomEntry")]
+    [RequestSizeLimit(8192)]
+    public async Task<IActionResult> Create(CreateRoomRequest request)
     {
         var name = ValidName(request.Name);
         if (name is null) return BadRequest(NameError);
 
-        return rooms.Access<IActionResult>(code, room =>
+        var gameName = request.GameName?.Trim() ?? "Planning Poker";
+        if (gameName is not { Length: >= 1 and <= 80 } || gameName.Any(char.IsControl))
+            return BadRequest(new { message = "Enter a game name between 1 and 80 characters." });
+
+        var deck = PokerDecks.Find(request.Deck, request.CustomCards);
+        if (deck is null)
+            return BadRequest(new { message = "Choose a deck or add 2 to 24 distinct cards of up to 12 characters each." });
+
+        return Ok(await rooms.Create(name, gameName, deck, request.AutoReveal, visitors.GetOrCreate(HttpContext),
+            HttpContext.RequestAborted));
+    }
+
+    [HttpPost("{code}/join")]
+    [EnableRateLimiting("RoomEntry")]
+    public async Task<IActionResult> Join(string code, NameRequest request)
+    {
+        var name = ValidName(request.Name);
+        if (name is null) return BadRequest(NameError);
+
+        return await rooms.Access<IActionResult>(code, room =>
         {
             if (room is null) return MissingRoom();
             if (room.Players.Count >= 32) return Conflict(new { message = "This room is full." });
             return Ok(room.Join(name));
-        });
+        }, HttpContext.RequestAborted, visitors.GetOrCreate(HttpContext));
     }
 
     [HttpGet("{code}")]
-    public IActionResult GetRoom(string code) => WithPlayer(code, (room, player) => Ok(room.Snapshot(player)));
+    public Task<IActionResult> GetRoom(string code) => WithPlayer(code, (room, player) => Ok(room.Snapshot(player)));
 
     [HttpPut("{code}/name")]
-    public IActionResult Rename(string code, NameRequest request) => WithPlayer(code, (room, player) =>
+    public Task<IActionResult> Rename(string code, NameRequest request) => WithPlayer(code, (room, player) =>
     {
         var name = ValidName(request.Name);
         if (name is null) return BadRequest(NameError);
@@ -48,18 +62,21 @@ public sealed class PokerController(PokerRooms rooms) : ControllerBase
     });
 
     [HttpPut("{code}/vote")]
-    public IActionResult Vote(string code, VoteRequest request) => WithPlayer(code, (room, player) =>
+    public Task<IActionResult> Vote(string code, VoteRequest request) => WithPlayer(code, (room, player) =>
     {
         if (request.Round != room.Round || room.Revealed) return RoundChanged();
-        if (request.Vote is not null && !Cards.Contains(request.Vote))
+        if (request.Vote is not null && !room.Deck.Contains(request.Vote, StringComparer.Ordinal))
             return BadRequest(new { message = "Choose a card from the deck." });
 
         player.Vote = request.Vote;
+        if (room.AutoReveal && room.Players.All(p => p.Vote is not null))
+            room.Revealed = true;
+
         return Updated(room, player);
     });
 
     [HttpPut("{code}/story")]
-    public IActionResult Story(string code, StoryRequest request) => WithHost(code, (room, host) =>
+    public Task<IActionResult> Story(string code, StoryRequest request) => WithHost(code, (room, host) =>
     {
         if (request.Round != room.Round || room.Revealed) return RoundChanged();
         var title = request.Story?.Trim() ?? "";
@@ -70,7 +87,7 @@ public sealed class PokerController(PokerRooms rooms) : ControllerBase
     });
 
     [HttpPost("{code}/reveal")]
-    public IActionResult Reveal(string code, RoundRequest request) => WithHost(code, (room, host) =>
+    public Task<IActionResult> Reveal(string code, RoundRequest request) => WithHost(code, (room, host) =>
     {
         if (request.Round != room.Round) return RoundChanged();
         if (room.Players.All(player => player.Vote is null))
@@ -81,7 +98,7 @@ public sealed class PokerController(PokerRooms rooms) : ControllerBase
     });
 
     [HttpPost("{code}/next")]
-    public IActionResult NextRound(string code, RoundRequest request) => WithHost(code, (room, host) =>
+    public Task<IActionResult> NextRound(string code, RoundRequest request) => WithHost(code, (room, host) =>
     {
         if (request.Round != room.Round || !room.Revealed) return RoundChanged();
 
@@ -92,29 +109,52 @@ public sealed class PokerController(PokerRooms rooms) : ControllerBase
         return Updated(room, host);
     });
 
-    [HttpDelete("{code}/players/me")]
-    public IActionResult Leave(string code) => WithPlayer(code, (room, player) =>
+    [HttpPut("{code}/host")]
+    public Task<IActionResult> TransferHost(string code, TransferHostRequest request) => WithHost(code, (room, host) =>
     {
-        room.Players.Remove(player);
-        room.Version++;
-        if (room.Players.Count == 0) rooms.Remove(code);
+        if (request.PlayerId == host.Id || room.Players.All(player => player.Id != request.PlayerId))
+            return BadRequest(new { message = "Choose another player at the table." });
+
+        room.AssignedHostId = request.PlayerId;
+        return Updated(room, host);
+    });
+
+    [HttpDelete("{code}/players/me")]
+    public Task<IActionResult> Leave(string code) => WithPlayer(code, (room, player) =>
+    {
+        room.RemovePlayer(player);
         return NoContent();
     });
 
-    private IActionResult WithPlayer(string code, Func<PokerRoom, Player, IActionResult> action) =>
+    [HttpPost("{code}/players/me/disconnect")]
+    [Consumes("application/x-www-form-urlencoded")]
+    [RequestSizeLimit(4096)]
+    public Task<IActionResult> Disconnect(string code, [FromForm] string token)
+    {
+        if (!origins.Allows(Request.Headers.Origin.ToString()))
+            return Task.FromResult<IActionResult>(StatusCode(403));
+
+        return WithPlayer(code, (room, player) =>
+        {
+            room.ScheduleDisconnect(player);
+            return NoContent();
+        }, "Bearer " + token);
+    }
+
+    private Task<IActionResult> WithPlayer(string code, Func<PokerRoom, Player, IActionResult> action,
+        string? disconnectAuthorization = null) =>
         rooms.Access<IActionResult>(code, room =>
         {
             if (room is null) return MissingRoom();
-            var authorization = Request.Headers.Authorization.ToString();
-            var player = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                ? room.Players.Find(p => p.Token == authorization[7..])
-                : null;
-            return player is null
-                ? Unauthorized(new { message = "Your room session has ended. Join again to continue." })
-                : action(room, player);
-        });
+            var player = room.FindPlayer(disconnectAuthorization ?? Request.Headers.Authorization.ToString());
+            if (player is null)
+                return Unauthorized(new { message = "Your room session has ended. Join again to continue." });
 
-    private IActionResult WithHost(string code, Func<PokerRoom, Player, IActionResult> action) =>
+            if (disconnectAuthorization is null) room.RefreshPresence(player);
+            return action(room, player);
+        }, HttpContext.RequestAborted);
+
+    private Task<IActionResult> WithHost(string code, Func<PokerRoom, Player, IActionResult> action) =>
         WithPlayer(code, (room, player) => room.HostId == player.Id
             ? action(room, player)
             : StatusCode(403, new { message = "Only the host can manage the round." }));
@@ -130,7 +170,9 @@ public sealed class PokerController(PokerRooms rooms) : ControllerBase
     private static string? ValidName(string? value) => value?.Trim() is { Length: >= 1 and <= 40 } name ? name : null;
 
     public sealed record NameRequest(string? Name);
+    public sealed record CreateRoomRequest(string? Name, string? GameName, string? Deck, string[]? CustomCards, bool AutoReveal);
     public sealed record VoteRequest(int Round, string? Vote);
     public sealed record StoryRequest(int Round, string? Story);
     public sealed record RoundRequest(int Round);
+    public sealed record TransferHostRequest(int PlayerId);
 }
