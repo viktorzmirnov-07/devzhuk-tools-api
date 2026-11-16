@@ -119,6 +119,19 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
         return Updated(room, host);
     });
 
+    [HttpPost("{code}/toss")]
+    public Task<IActionResult> TossChip(string code) => WithPlayer(code, (room, player) =>
+    {
+        if (!room.TryTossChip(player))
+        {
+            Response.Headers.RetryAfter = "1";
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                new { message = "Give your chip a moment to land before tossing another." });
+        }
+
+        return Updated(room, player);
+    });
+
     [HttpDelete("{code}/players/me")]
     public Task<IActionResult> Leave(string code) => WithPlayer(code, (room, player) =>
     {
