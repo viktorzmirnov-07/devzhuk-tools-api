@@ -26,24 +26,47 @@ internal sealed class PokerRoom
     public int Round { get; set; } = 1;
     public string Story { get; set; } = "";
     public bool Revealed { get; set; }
+    public bool BackstageOpen { get; set; }
     public long Version { get; set; }
     public long ChipTossCount { get; set; }
     public List<ChipToss> ChipTosses { get; init; } = [];
     [JsonIgnore]
     public bool PresenceChanged { get; private set; }
 
-    public JoinedRoom Join(string name, Guid? visitor = null, Func<string, string>? protectSession = null)
+    public JoinedRoom Join(string name, PokerAppearance? appearance, Guid visitor, Func<string, string> protectSession)
     {
         var token = RandomNumberGenerator.GetHexString(64);
         var player = new Player(NextPlayerId++, HashToken(token), name)
         {
+            SeatIndex = NextVacantSeat(),
+            Appearance = appearance?.FitToModel() ?? PokerAppearance.Default,
             LastSeenAt = DateTimeOffset.UtcNow,
             VisitorId = visitor,
-            ProtectedSession = protectSession?.Invoke(token)
+            ProtectedSession = protectSession(token)
         };
         Players.Add(player);
         Version++;
         return new JoinedRoom(Code, token, Snapshot(player));
+    }
+
+    private int NextVacantSeat() => Enumerable.Range(0, 32).First(slot => Players.All(player => player.SeatIndex != slot));
+
+    public void RestoreLegacyPlayers()
+    {
+        foreach (var player in Players)
+        {
+            if (player.SeatIndex is null)
+            {
+                player.SeatIndex = NextVacantSeat();
+                Version++;
+            }
+            var appearance = player.Appearance?.FitToModel() ?? PokerAppearance.Default;
+            if (player.Appearance != appearance)
+            {
+                player.Appearance = appearance;
+                Version++;
+            }
+        }
     }
 
     public Player? FindVisitor(Guid visitor) => Players.Find(player => player.VisitorId == visitor);
@@ -123,8 +146,9 @@ internal sealed class PokerRoom
 
     public RoomSnapshot Snapshot(Player player) => new(
         Code, GameName, Deck, Version, Round, Story, Revealed, HostId, player.Id, player.Vote,
-        Players.Select(p => new PlayerSnapshot(p.Id, p.Name, p.Vote is not null, Revealed ? p.Vote : null))
-            .ToArray(), ChipTossCount, ChipTosses.ToArray());
+        Players.Select(p => new PlayerSnapshot(p.Id, p.Name, p.Vote is not null, Revealed ? p.Vote : null,
+            p.Appearance, p.Vote is null ? p.LastSipRound : Round, p.SeatIndex))
+            .ToArray(), ChipTossCount, ChipTosses.ToArray(), BackstageOpen);
 
     private static string HashToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }
@@ -134,17 +158,29 @@ internal sealed class Player(int id, string tokenHash, string name)
     public int Id { get; } = id;
     public string TokenHash { get; } = tokenHash;
     public string Name { get; set; } = name;
+    public PokerAppearance Appearance { get; set; } = PokerAppearance.Default;
+    public int? SeatIndex { get; set; }
     public string? Vote { get; set; }
+    public int LastSipRound { get; set; }
     public DateTimeOffset LastSeenAt { get; set; }
     public DateTimeOffset? DisconnectAfter { get; set; }
     public DateTimeOffset? LastChipTossAt { get; set; }
     public Guid? VisitorId { get; set; }
     public string? ProtectedSession { get; set; }
+
+    public void SetVote(string? value, int round)
+    {
+        // Remember even a withdrawn vote between polls. Existing votes in older
+        // room documents also get their round recorded when cleared.
+        if (value is not null || Vote is not null) LastSipRound = round;
+        Vote = value;
+    }
 }
 
 internal sealed record JoinedRoom(string Code, string Token, RoomSnapshot Room);
 internal sealed record RoomSnapshot(
     string Code, string GameName, string[] Deck, long Version, int Round, string Story, bool Revealed, int HostId,
-    int PlayerId, string? YourVote, PlayerSnapshot[] Players, long ChipTossCount, ChipToss[] ChipTosses);
-internal sealed record PlayerSnapshot(int Id, string Name, bool HasVoted, string? Vote);
+    int PlayerId, string? YourVote, PlayerSnapshot[] Players, long ChipTossCount, ChipToss[] ChipTosses,
+    bool BackstageOpen);
+internal sealed record PlayerSnapshot(int Id, string Name, bool HasVoted, string? Vote, PokerAppearance Appearance, int LastSipRound, int? SeatIndex);
 internal sealed record ChipToss(long Id, int PlayerId);

@@ -1,7 +1,7 @@
 using System.Threading.RateLimiting;
 using DevZhuk.API.PlanningPoker;
 using DevZhuk.API.Security;
-using Npgsql;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace DevZhuk.API;
 
@@ -12,23 +12,18 @@ public class Program
         var builder = WebApplication.CreateBuilder(args);
         var config = builder.Configuration;
         var development = builder.Environment.IsDevelopment();
-        var connection = new NpgsqlConnectionStringBuilder
-        {
-            Host = config["Postgres:Host"] ?? throw new InvalidOperationException("Configure Postgres:Host."),
-            Port = config.GetValue("Postgres:Port", 5432),
-            Database = config["Postgres:Database"] ?? "devzhuk",
-            Username = config["Postgres:Username"] ?? "devzhuk_app",
-            Password = Secrets.Required(config, "Postgres:Password"),
-            SslMode = development ? config.GetValue("Postgres:SslMode", SslMode.VerifyFull) : SslMode.VerifyFull,
-            MaxPoolSize = 20,
-            Timeout = 5
-        };
-        builder.Services.AddSingleton<NpgsqlDataSource>(_ => NpgsqlDataSource.Create(connection.ConnectionString));
+        builder.Services.AddSingleton<PokerDatabase>();
         builder.Services.AddSingleton<PokerRooms>();
         builder.Services.AddSingleton<PokerVisitor>();
         builder.Services.AddHostedService<RoomPresence>();
         builder.Services.AddControllers();
-        builder.Services.AddDataProtection();
+        var dataProtection = builder.Services.AddDataProtection();
+        if (PokerDatabase.UsesSqlite(config))
+        {
+            var directory = Path.GetDirectoryName(PokerDatabase.SqlitePath(config, builder.Environment))!;
+            dataProtection.PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(directory, "keys")))
+                .SetApplicationName("DevZhuk.PlanningPoker");
+        }
         builder.Services.AddSingleton(new AdminAccess(config));
 
         builder.Services.AddRateLimiter(options =>
@@ -47,6 +42,9 @@ public class Program
         builder.Services.AddSwaggerGen();
 
         var app = builder.Build();
+        var database = app.Services.GetRequiredService<PokerDatabase>();
+        app.Logger.LogInformation("Planning Poker storage: {Provider}; SQLite file: {Path}",
+            database.Provider, database.FilePath);
         if (development)
         {
             app.UseSwagger();

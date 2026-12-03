@@ -1,4 +1,4 @@
-using Npgsql;
+using System.Data.Common;
 
 namespace DevZhuk.API.PlanningPoker;
 
@@ -13,7 +13,7 @@ internal sealed class RoomPresence(PokerRooms rooms, ILogger<RoomPresence> logge
             {
                 await rooms.RemoveInactivePlayers(stoppingToken);
             }
-            catch (NpgsqlException failure) when (!stoppingToken.IsCancellationRequested)
+            catch (DbException failure) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogWarning(failure, "Could not remove inactive poker players.");
             }

@@ -2,3 +2,8 @@
 DevZhuk.API/obj
 
 DevZhuk.API/bin/
+DevZhuk.API/data/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal

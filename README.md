@@ -1,6 +1,36 @@
 # DevZhuk Tools API
 
-The ASP.NET Core 11 API stores Planning Poker rooms and usage metrics in PostgreSQL. It uses a dedicated runtime database role and verifies the database server certificate in production. Swagger is available at `/swagger` during local development.
+The ASP.NET Core 11 API stores Planning Poker rooms and usage metrics in PostgreSQL or SQLite. Swagger is available at `/swagger` during local development.
+
+## Storage providers
+
+`Poker__StorageProvider=Postgres` selects PostgreSQL and is the default when the setting is absent. `Poker__StorageProvider=Sqlite` selects a SQLite file. Both providers use the same API, room rules, and dashboard metrics. Each provider has separate data. Switching the setting does not copy rooms or history between databases.
+
+To try SQLite locally, from the API repository:
+
+```powershell
+$env:Admin__Password = Read-Host 'Local metrics password' -MaskInput
+dotnet run --project DevZhuk.API/DevZhuk.API.csproj --launch-profile sqlite
+```
+
+The SQLite profile listens on `http://localhost:5081` and creates `DevZhuk.API/data/poker.db` automatically. Start the React frontend with `POKER_PROXY_TARGET=http://localhost:5081` in its environment. SQLite requires no PostgreSQL settings. Set `Poker__SqlitePath` to choose another file location. Relative paths resolve from the API content root. The selected provider and file path are logged at startup.
+
+SQLite stores the Data Protection keys in a `keys/` directory beside the database so visitor cookies and resumable room tokens survive app restarts and deployment directory changes. Keep that directory with the database and restrict access to both. Back up the database and keys using a consistent SQLite backup or while the API is stopped.
+
+For App Service, set `Poker__StorageProvider=Sqlite`, `Poker__SqlitePath=/home/data/poker.db`, and `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`. Keep the file and keys outside the deployed application directory. SQLite uses immediate write transactions, a ten-second lock timeout, and DELETE journaling. Use one API instance for this configuration.
+
+Verified on the live Azure App Service on 2026-11-24. A four-player room on the persistent CIFS share retained its story, votes, chip state, dashboard counts, visitor cookies, and original player tokens after a clean ZIP redeployment and API process restart. A second round with concurrent votes passed after redeployment. The database is `/home/data/poker.db` and the session key ring is `/home/data/keys/`. Verification deployments were `3ed9f277-fc89-40fb-aae3-332e945143d7` and `91288ac5-7973-4c04-bfe5-4d4f05797901`. This verifies the tested single-instance setup; additional instances and higher write loads require separate concurrency testing.
+
+Run the shared storage regression against either provider using a local test API:
+
+```powershell
+$env:POKER_TEST_API_URL = 'http://127.0.0.1:5081'
+$env:POKER_TEST_ADMIN_PASSWORD = Read-Host 'Local metrics password' -MaskInput
+node tests/storage.cjs
+node tests/room-rejoin.cjs
+```
+
+The tests create their own rooms and release their seats afterward. Run them against a dedicated test database to keep their usage counts out of your dashboard.
 
 ## Local development
 
@@ -35,17 +65,15 @@ Run the room-entry regression against a local API and test database with `POKER_
 
 The dashboard at [devzhuk.com/dashboard](https://devzhuk.com/dashboard) reads `/api/admin/metrics` server-side. The metrics API uses HTTP Basic authentication with username `admin` and the configured metrics password. Unique users count participating browser profiles identified by a signed API cookie.
 
-## Azure setup for a future deployment
+## Azure deployment
 
-1. From a network that can reach the private server, connect to the existing `devzhuk` database as a PostgreSQL administrator. Create the `devzhuk_app` login and set its password to the value of the `poker-db-password` secret in `devzhuk-db-kv`. Apply `db/planning-poker.sql` as the administrator. The app's managed identity reads the application and metrics secrets. The runtime login has data access to the poker tables.
-2. Configure the API App Service settings below and verify both Key Vault references resolve. Keep the API on `api.devzhuk.com`. Follow the [App Service Key Vault reference documentation](https://learn.microsoft.com/azure/app-service/app-service-key-vault-references) for reference refresh and VNet routing.
+The live API at `api.devzhuk.com` uses SQLite with the settings below. The PostgreSQL server was retired on 2026-11-24 after migrating finance and verifying both applications. PostgreSQL remains an optional local storage provider.
 
 | App setting | Value |
 | --- | --- |
-| `Postgres__Host` | `devzhuk-postgres.postgres.database.azure.com` |
-| `Postgres__Database` | `devzhuk` |
-| `Postgres__Username` | `devzhuk_app` |
-| `Postgres__Password` | `@Microsoft.KeyVault(SecretUri=https://devzhuk-db-kv.vault.azure.net/secrets/poker-db-password)` |
+| `Poker__StorageProvider` | `Sqlite` |
+| `Poker__SqlitePath` | `/home/data/poker.db` |
+| `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `true` |
 | `Admin__Password` | `@Microsoft.KeyVault(SecretUri=https://devzhuk-db-kv.vault.azure.net/secrets/site-access-password)` |
 | `Poker__AllowedOrigins` | `https://tools.devzhuk.com,https://devzhuk.com` |
 

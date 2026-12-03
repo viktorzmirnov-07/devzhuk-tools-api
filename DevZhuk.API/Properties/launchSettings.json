@@ -9,6 +9,17 @@
     }
   },
   "profiles": {
+    "sqlite": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": false,
+      "applicationUrl": "http://localhost:5081",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "Poker__StorageProvider": "Sqlite",
+        "Poker__AllowedOrigins": "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
+      }
+    },
     "http": {
       "commandName": "Project",
       "dotnetRunMessages": true,

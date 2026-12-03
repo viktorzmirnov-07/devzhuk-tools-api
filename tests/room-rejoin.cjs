@@ -1,4 +1,4 @@
-// Run against a local API with a test PostgreSQL database:
+// Run against a local API with a test PostgreSQL or SQLite database:
 // POKER_TEST_API_URL=http://127.0.0.1:5199 POKER_TEST_ADMIN_PASSWORD=... node tests/room-rejoin.cjs
 const assert = require('node:assert/strict');
 const base = process.env.POKER_TEST_API_URL;
@@ -38,6 +38,7 @@ function track(visitor, joined) {
       assert.equal(join.room.yourVote, '5');
       assert.equal(join.room.players.length, 1);
       assert.equal(join.room.players[0].name, 'Alex');
+      assert.equal(join.room.players[0].seatIndex, 0);
     }
     assert.deepEqual(await metrics(), before, 'Repeated joins do not inflate metrics');
     const otherBrowser = {};
@@ -52,13 +53,19 @@ function track(visitor, joined) {
       const person = {};
       track(person, await request(person, path + '/join', 'POST', {name: 'Guest ' + index}));
     }
-    assert.equal((await request(browser, path + '/join', 'POST', {name: 'Alex'})).room.players.length, 32, 'Full rooms still allow existing seats to resume');
+    const {room: fullRoom} = await request(browser, path + '/join', 'POST', {name: 'Alex'});
+    assert.equal(fullRoom.players.length, 32, 'Full rooms still allow existing seats to resume');
+    const seats = new Map(fullRoom.players.map(p => [p.id, p.seatIndex]));
+    assert.deepEqual([...seats.values()], Array.from({length: 32}, (_, i) => i));
     await request({}, path + '/join', 'POST', {name: 'Extra guest'}, undefined, 409);
     await request(otherBrowser, path + '/players/me', 'DELETE', undefined, guest.token, 204);
     sessions.delete(guest.token);
     const returned = track(otherBrowser, await request(otherBrowser, path + '/join', 'POST', {name: 'Alex'}));
     assert.notEqual(returned.room.playerId, guest.room.playerId, 'Explicitly leaving releases the seat');
-    assert.equal((await request(browser, path, 'GET', undefined, host.token)).players.length, 32);
+    assert.equal(returned.room.players.find(p => p.id === returned.room.playerId).seatIndex, seats.get(guest.room.playerId));
+    const after = (await request(browser, path, 'GET', undefined, host.token)).players;
+    assert.deepEqual(after, returned.room.players, 'Fresh and existing clients have identical seat assignments');
+    for (const p of after.filter(p => p.id !== returned.room.playerId)) assert.equal(p.seatIndex, seats.get(p.id));
     console.log('PASS: concurrent rejoin, stable authentication/vote/host, separate browser identities, unchanged metrics, full-room resume, explicit leave and return.');
   } finally {
     for (const entry of sessions.values()) await request(entry.visitor, '/' + entry.code + '/players/me', 'DELETE', undefined, entry.token, 204).catch(() => {});

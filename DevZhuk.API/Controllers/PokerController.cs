@@ -12,6 +12,7 @@ namespace DevZhuk.API.Controllers;
 public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, PokerOrigins origins) : ControllerBase
 {
     private static readonly object NameError = new { message = "Enter a name between 1 and 40 characters." };
+    private static readonly object AppearanceError = new { message = "Choose a valid character and appearance from the available options." };
 
     [HttpPost]
     [EnableRateLimiting("RoomEntry")]
@@ -20,6 +21,7 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
     {
         var name = ValidName(request.Name);
         if (name is null) return BadRequest(NameError);
+        if (request.Appearance?.IsValid() == false) return BadRequest(AppearanceError);
 
         var gameName = request.GameName?.Trim() ?? "Planning Poker";
         if (gameName is not { Length: >= 1 and <= 80 } || gameName.Any(char.IsControl))
@@ -29,16 +31,17 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
         if (deck is null)
             return BadRequest(new { message = "Choose a deck or add 2 to 24 distinct cards of up to 12 characters each." });
 
-        return Ok(await rooms.Create(name, gameName, deck, request.AutoReveal, visitors.GetOrCreate(HttpContext),
+        return Ok(await rooms.Create(name, gameName, deck, request.AutoReveal, request.Appearance, visitors.GetOrCreate(HttpContext),
             HttpContext.RequestAborted));
     }
 
     [HttpPost("{code}/join")]
     [EnableRateLimiting("RoomEntry")]
-    public async Task<IActionResult> Join(string code, NameRequest request)
+    public async Task<IActionResult> Join(string code, JoinRoomRequest request)
     {
         var name = ValidName(request.Name);
         if (name is null) return BadRequest(NameError);
+        if (request.Appearance?.IsValid() == false) return BadRequest(AppearanceError);
 
         var visitor = visitors.GetOrCreate(HttpContext);
         return await rooms.Access<IActionResult>(code, room =>
@@ -51,12 +54,23 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
                 return Ok(new JoinedRoom(room.Code, token, room.Snapshot(existing)));
             }
             if (room.Players.Count >= 32) return Conflict(new { message = "This room is full." });
-            return Ok(room.Join(name, visitor, visitors.ProtectSession));
+            return Ok(room.Join(name, request.Appearance, visitor, visitors.ProtectSession));
         }, HttpContext.RequestAborted, visitor);
     }
 
     [HttpGet("{code}")]
     public Task<IActionResult> GetRoom(string code) => WithPlayer(code, (room, player) => Ok(room.Snapshot(player)));
+
+    [HttpPut("{code}/appearance")]
+    [RequestSizeLimit(2048)]
+    public Task<IActionResult> SetAppearance(string code, AppearanceRequest request) => WithPlayer(code, (room, player) =>
+    {
+        if (!request.Appearance.IsValid()) return BadRequest(AppearanceError);
+        var appearance = request.Appearance.FitToModel();
+        if (player.Appearance == appearance) return Ok(room.Snapshot(player));
+        player.Appearance = appearance;
+        return Updated(room, player);
+    });
 
     [HttpPut("{code}/name")]
     public Task<IActionResult> Rename(string code, NameRequest request) => WithPlayer(code, (room, player) =>
@@ -75,7 +89,7 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
         if (request.Vote is not null && !room.Deck.Contains(request.Vote, StringComparer.Ordinal))
             return BadRequest(new { message = "Choose a card from the deck." });
 
-        player.Vote = request.Vote;
+        player.SetVote(request.Vote, room.Round);
         if (room.AutoReveal && room.Players.All(p => p.Vote is not null))
             room.Revealed = true;
 
@@ -112,7 +126,7 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
         room.Round++;
         room.Revealed = false;
         room.Story = "";
-        foreach (var player in room.Players) player.Vote = null;
+        foreach (var player in room.Players) player.SetVote(null, request.Round);
         return Updated(room, host);
     });
 
@@ -136,6 +150,15 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
                 new { message = "Give your chip a moment to land before tossing another." });
         }
 
+        return Updated(room, player);
+    });
+
+    [HttpPut("{code}/backstage")]
+    public Task<IActionResult> SetBackstage(string code, BackstageRequest request) => WithPlayer(code, (room, player) =>
+    {
+        if (request.Open is not bool open) return BadRequest(new { message = "Choose a door position." });
+        if (room.BackstageOpen == open) return Ok(room.Snapshot(player));
+        room.BackstageOpen = open;
         return Updated(room, player);
     });
 
@@ -197,9 +220,13 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
     private static string? ValidName(string? value) => value?.Trim() is { Length: >= 1 and <= 40 } name ? name : null;
 
     public sealed record NameRequest(string? Name);
-    public sealed record CreateRoomRequest(string? Name, string? GameName, string? Deck, string[]? CustomCards, bool AutoReveal);
+    public sealed record JoinRoomRequest(string? Name, PokerAppearance? Appearance);
+    public sealed record AppearanceRequest(PokerAppearance Appearance);
+    public sealed record CreateRoomRequest(string? Name, string? GameName, string? Deck, string[]? CustomCards,
+        bool AutoReveal, PokerAppearance? Appearance);
     public sealed record VoteRequest(int Round, string? Vote);
     public sealed record StoryRequest(int Round, string? Story);
     public sealed record RoundRequest(int Round);
     public sealed record TransferHostRequest(int PlayerId);
+    public sealed record BackstageRequest(bool? Open);
 }
