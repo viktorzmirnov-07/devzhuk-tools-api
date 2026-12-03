@@ -70,6 +70,20 @@ async function join(host, name, appearance) {
     assert.deepEqual(player(players, 'Guest 0').appearance, guestLook);
     assert.deepEqual(player(players, 'Guest 1').appearance, defaultLook);
     assert.ok(players.players.every(seat => seat.lastSipRound === 0));
+    assert.equal(players.lightsOff, false);
+    assert.equal(players.windowCleaner, null);
+    await request({}, path + '/lights', 'PUT', { off: true }, 401);
+    await request(guests[0], path + '/lights', 'PUT', {}, 400);
+    const dark = await request(guests[0], path + '/lights', 'PUT', { off: true });
+    assert.equal((await request(host, path)).lightsOff, true);
+    assert.equal((await request(host, path + '/lights', 'PUT', { off: true })).version, dark.version);
+    await request(host, path + '/lights', 'PUT', { off: false });
+    await request({}, path + '/window-cleaner', 'POST', {}, 401);
+    const visit = await request(guests[0], path + '/window-cleaner', 'POST', {});
+    assert.ok(visit.windowCleaner.id > 0 && visit.windowCleaner.elapsedMs >= 0);
+    const repeat = await request(host, path + '/window-cleaner', 'POST', {});
+    assert.equal(repeat.windowCleaner.id, visit.windowCleaner.id);
+    assert.equal(repeat.version, visit.version);
     const stylePath = path + '/appearance';
     const edited = { ...hostLook, hat: 'visor', glasses: 'sunglasses', beard: 'short-boxed', skin: 'bronze', outfit: 'burgundy', garment: 'bomber', hair: 'quiff', hairColor: 'silver' };
     await request({}, stylePath, 'PUT', { appearance: edited }, 401);
@@ -77,10 +91,10 @@ async function join(host, name, appearance) {
       { ...guestLook, beard: 'short-boxed' }, { ...guestLook, hair: 'quiff' }])
       await request(guests[0], stylePath, 'PUT', { appearance: invalid }, 400);
     const stillGuest = await request(host, path);
-    assert.equal(stillGuest.version, players.version);
+    assert.equal(stillGuest.version, repeat.version);
     assert.deepEqual(player(stillGuest, 'Guest 0').appearance, guestLook);
     const changed = await request(guests[0], stylePath, 'PUT', { appearance: edited });
-    assert.ok(changed.version > players.version);
+    assert.ok(changed.version > stillGuest.version);
     const unchanged = await request(guests[0], stylePath, 'PUT', { appearance: edited });
     assert.equal(unchanged.version, changed.version);
     const observed = await request(host, path);
@@ -145,7 +159,8 @@ async function join(host, name, appearance) {
       await new Promise(resolve => setTimeout(resolve, 1500));
     assert.equal((await metrics()).activeRooms, activeBefore - 1, 'Background presence cleanup closes an empty room');
     await request(departing, '/' + departing.code, 'GET', undefined, 404);
-    console.log('PASS: shared appearances, rejoin, sip rounds, concurrent joins/votes, privacy, permissions, metrics, rounds, automatic reveal, host handoff, presence expiry.');
+    assert.equal((await request(host, path)).windowCleaner, null, 'A completed cleaner visit does not replay');
+    console.log('PASS: shared lighting, cleaner visits and expiry, appearances, rejoin, sip rounds, concurrent joins/votes, privacy, permissions, metrics, rounds, automatic reveal, host handoff, presence expiry.');
   } finally {
     for (const browser of seats)
       await request(browser, '/' + browser.code + '/players/me', 'DELETE', undefined, 204).catch(() => {});

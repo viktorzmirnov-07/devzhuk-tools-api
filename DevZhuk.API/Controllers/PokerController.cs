@@ -162,6 +162,19 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
         return Updated(room, player);
     });
 
+    [HttpPut("{code}/lights")]
+    public Task<IActionResult> SetLights(string code, LightsRequest request) => WithPlayer(code, (room, player) =>
+    {
+        if (request.Off is not bool off) return BadRequest(new { message = "Choose a switch position." });
+        if (room.LightsOff == off) return Ok(room.Snapshot(player));
+        room.LightsOff = off;
+        return Updated(room, player);
+    });
+
+    [HttpPost("{code}/window-cleaner")]
+    public Task<IActionResult> CallWindowCleaner(string code) => WithPlayer(code, (room, player) =>
+        room.CallWindowCleaner() ? Updated(room, player) : Ok(room.Snapshot(player)));
+
     [HttpDelete("{code}/players/me")]
     public Task<IActionResult> Leave(string code) => WithPlayer(code, (room, player) =>
     {
@@ -229,4 +242,5 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
     public sealed record RoundRequest(int Round);
     public sealed record TransferHostRequest(int PlayerId);
     public sealed record BackstageRequest(bool? Open);
+    public sealed record LightsRequest(bool? Off);
 }

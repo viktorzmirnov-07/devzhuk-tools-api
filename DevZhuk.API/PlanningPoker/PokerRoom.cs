@@ -27,6 +27,8 @@ internal sealed class PokerRoom
     public string Story { get; set; } = "";
     public bool Revealed { get; set; }
     public bool BackstageOpen { get; set; }
+    public bool LightsOff { get; set; }
+    public long? WindowCleanerStartedAt { get; set; }
     public long Version { get; set; }
     public long ChipTossCount { get; set; }
     public List<ChipToss> ChipTosses { get; init; } = [];
@@ -144,11 +146,28 @@ internal sealed class PokerRoom
 
     private static DateTimeOffset PresenceEnds(Player player) => player.DisconnectAfter ?? player.LastSeenAt + PresenceTimeout;
 
+    private const int CleanerVisitMilliseconds = 7200;
+
+    public bool CallWindowCleaner()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (WindowCleanerStartedAt is long started && now - started < CleanerVisitMilliseconds) return false;
+        WindowCleanerStartedAt = now;
+        return true;
+    }
+
+    private CleanerVisit? ActiveCleaner()
+    {
+        if (WindowCleanerStartedAt is not long started) return null;
+        var elapsed = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - started);
+        return elapsed < CleanerVisitMilliseconds ? new CleanerVisit(started, (int)elapsed) : null;
+    }
+
     public RoomSnapshot Snapshot(Player player) => new(
         Code, GameName, Deck, Version, Round, Story, Revealed, HostId, player.Id, player.Vote,
         Players.Select(p => new PlayerSnapshot(p.Id, p.Name, p.Vote is not null, Revealed ? p.Vote : null,
             p.Appearance, p.Vote is null ? p.LastSipRound : Round, p.SeatIndex))
-            .ToArray(), ChipTossCount, ChipTosses.ToArray(), BackstageOpen);
+            .ToArray(), ChipTossCount, ChipTosses.ToArray(), BackstageOpen, LightsOff, ActiveCleaner());
 
     private static string HashToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }
@@ -181,6 +200,7 @@ internal sealed record JoinedRoom(string Code, string Token, RoomSnapshot Room);
 internal sealed record RoomSnapshot(
     string Code, string GameName, string[] Deck, long Version, int Round, string Story, bool Revealed, int HostId,
     int PlayerId, string? YourVote, PlayerSnapshot[] Players, long ChipTossCount, ChipToss[] ChipTosses,
-    bool BackstageOpen);
+    bool BackstageOpen, bool LightsOff, CleanerVisit? WindowCleaner);
+internal sealed record CleanerVisit(long Id, int ElapsedMs);
 internal sealed record PlayerSnapshot(int Id, string Name, bool HasVoted, string? Vote, PokerAppearance Appearance, int LastSipRound, int? SeatIndex);
 internal sealed record ChipToss(long Id, int PlayerId);
