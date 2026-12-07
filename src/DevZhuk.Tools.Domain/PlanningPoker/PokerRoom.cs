@@ -167,7 +167,7 @@ public sealed partial class PokerRoom
         Code, GameName, Deck, Version, Round, Story, Revealed, HostId, player.Id, player.Vote,
         Players.Select(p => new PlayerSnapshot(p.Id, p.Name, p.Vote is not null, Revealed ? p.Vote : null,
             p.Appearance, p.Vote is null ? p.LastSipRound : Round, p.SeatIndex))
-            .ToArray(), ChipTossCount, ChipTosses.ToArray(), BackstageOpen, LightsOff, ActiveCleaner());
+            .ToArray(), ChipTossCount, ChipTosses.ToArray(), BackstageOpen, LightsOff, ActiveCleaner(), ActiveAvatarFlames());
 
     private static string HashToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }

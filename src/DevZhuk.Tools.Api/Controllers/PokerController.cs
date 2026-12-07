@@ -139,6 +139,10 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
     public Task<IActionResult> CallWindowCleaner(string code) => WithPlayer(code, (room, player) =>
         room.CallWindowCleaner() ? Updated(room, player) : Ok(room.Snapshot(player)));
 
+    [HttpPost("{code}/avatar-flames")]
+    public Task<IActionResult> StartAvatarFlames(string code) => WithPlayer(code, (room, player) =>
+        room.TryStartAvatarFlames(player) ? Updated(room, player) : Ok(room.Snapshot(player)));
+
     [HttpDelete("{code}/players/me")]
     public Task<IActionResult> Leave(string code) => WithPlayer(code, (room, player) =>
     {
