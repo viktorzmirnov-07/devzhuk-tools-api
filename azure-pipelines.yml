@@ -12,13 +12,10 @@ stages:
     jobs:
       - job: BuildApi
         steps:
-          - task: UseDotNet@2
-            displayName: Install the .NET SDK from global.json
-            inputs:
-              useGlobalJson: true
+          - template: pipelines/test-api.yml
 
           - bash: |
-              dotnet publish DevZhuk.API/DevZhuk.API.csproj \
+              dotnet publish src/DevZhuk.Tools.Api/DevZhuk.Tools.Api.csproj \
                 --configuration Release \
                 --runtime linux-x64 --self-contained true \
                 --output "$(Build.ArtifactStagingDirectory)/publish"

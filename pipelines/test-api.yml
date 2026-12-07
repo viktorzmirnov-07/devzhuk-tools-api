@@ -1,0 +1,26 @@
+steps:
+  - task: UseDotNet@2
+    displayName: Install the .NET SDK from global.json
+    inputs:
+      useGlobalJson: true
+
+  - task: NodeTool@0
+    inputs:
+      versionSpec: '24.x'
+
+  - bash: |
+      set -euo pipefail
+      dotnet test DevZhuk.Tools.sln --configuration Release
+      dotnet build src/DevZhuk.Tools.Api/DevZhuk.Tools.Api.csproj --configuration Release
+      export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5199
+      export Poker__StorageProvider=Sqlite Poker__AllowedOrigins=http://localhost:3000
+      export Poker__SqlitePath="$AGENT_TEMPDIRECTORY/poker-test/rooms.db"
+      export Admin__Password="$(openssl rand -hex 24)"
+      export POKER_TEST_API_URL="$ASPNETCORE_URLS" POKER_TEST_ADMIN_PASSWORD="$Admin__Password"
+      dotnet src/DevZhuk.Tools.Api/bin/Release/net11.0/DevZhuk.API.dll > "$AGENT_TEMPDIRECTORY/poker-test.log" 2>&1 &
+      server=$!
+      trap 'kill "$server" 2>/dev/null || true' EXIT
+      curl -fsS --retry 12 --retry-all-errors --retry-delay 1 "$ASPNETCORE_URLS/WeatherForecast" -o /dev/null
+      node tests/storage.cjs
+      node tests/room-rejoin.cjs
+    displayName: Test room storage, game rules, and reconnects

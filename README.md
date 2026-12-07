@@ -2,6 +2,8 @@
 
 The ASP.NET Core 11 API stores Planning Poker rooms and usage metrics in PostgreSQL or SQLite. Swagger is available at `/swagger` during local development.
 
+Open `DevZhuk.Tools.sln` at the repository root. The API project owns HTTP endpoints and authentication. Application coordinates room changes, Domain owns seats and game state, and Infrastructure persists room snapshots and metrics.
+
 ## Storage providers
 
 `Poker__StorageProvider=Postgres` selects PostgreSQL and is the default when the setting is absent. `Poker__StorageProvider=Sqlite` selects a SQLite file. Both providers use the same API, room rules, and dashboard metrics. Each provider has separate data. Switching the setting does not copy rooms or history between databases.
@@ -10,10 +12,10 @@ To try SQLite locally, from the API repository:
 
 ```powershell
 $env:Admin__Password = Read-Host 'Local metrics password' -MaskInput
-dotnet run --project DevZhuk.API/DevZhuk.API.csproj --launch-profile sqlite
+dotnet run --project src/DevZhuk.Tools.Api/DevZhuk.Tools.Api.csproj --launch-profile sqlite
 ```
 
-The SQLite profile listens on `http://localhost:5081` and creates `DevZhuk.API/data/poker.db` automatically. Start the React frontend with `POKER_PROXY_TARGET=http://localhost:5081` in its environment. SQLite requires no PostgreSQL settings. Set `Poker__SqlitePath` to choose another file location. Relative paths resolve from the API content root. The selected provider and file path are logged at startup.
+The SQLite profile listens on `http://localhost:5081` and uses the existing `DevZhuk.API/data/poker.db` and its keys when upgrading an existing development checkout. New checkouts create `src/DevZhuk.Tools.Api/data/poker.db`. Start the React frontend with `POKER_PROXY_TARGET=http://localhost:5081` in its environment. SQLite requires no PostgreSQL settings. Set `Poker__SqlitePath` to choose another file location. Relative paths resolve from the API content root. The selected provider and file path are logged at startup.
 
 SQLite stores the Data Protection keys in a `keys/` directory beside the database so visitor cookies and resumable room tokens survive app restarts and deployment directory changes. Keep that directory with the database and restrict access to both. Back up the database and keys using a consistent SQLite backup or while the API is stopped.
 
@@ -52,7 +54,7 @@ $env:Postgres__SslMode = 'Disable'
 $env:Postgres__Password = Read-Host 'Local PostgreSQL password' -MaskInput
 $env:Admin__Password = Read-Host 'Local metrics password' -MaskInput
 $env:Poker__AllowedOrigin = 'http://localhost:3000'
-dotnet run --project DevZhuk.API/DevZhuk.API.csproj --launch-profile http
+dotnet run --project src/DevZhuk.Tools.Api/DevZhuk.Tools.Api.csproj --launch-profile http
 ```
 
 The defaults for the database and login are `devzhuk` and `devzhuk_app`. Configure a different port with `Postgres__Port`. `Postgres__SslMode` applies only in Development.

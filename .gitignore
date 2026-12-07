@@ -1,8 +1,9 @@
-﻿DevZhuk.API/.idea
-DevZhuk.API/obj
-
-DevZhuk.API/bin/
-DevZhuk.API/data/
+.idea/
+.vs/
+obj/
+bin/
+data/
+TestResults/
 *.db
 *.db-journal
 *.db-shm

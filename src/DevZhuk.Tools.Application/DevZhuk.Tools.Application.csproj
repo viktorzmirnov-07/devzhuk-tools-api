@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../DevZhuk.Tools.Domain/DevZhuk.Tools.Domain.csproj" />
+  </ItemGroup>
+</Project>
