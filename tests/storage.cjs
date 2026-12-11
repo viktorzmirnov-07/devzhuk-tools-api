@@ -72,6 +72,18 @@ async function join(host, name, appearance) {
     assert.ok(players.players.every(seat => seat.lastSipRound === 0));
     assert.equal(players.lightsOff, false);
     assert.equal(players.windowCleaner, null);
+    await request({}, path + '/avatar-flames', 'POST', undefined, 401);
+    const flames = await request(guests[0], path + '/avatar-flames', 'POST');
+    assert.ok(flames.avatarFlames.id > 0 && flames.avatarFlames.elapsedMs >= 0);
+    assert.equal(flames.avatarFlames.playerId, player(players, 'Guest 0').id);
+    assert.equal(flames.avatarFlames.playerId, flames.playerId);
+    assert.equal(flames.version, players.version + 1);
+    const observedFlames = (await request(host, path)).avatarFlames;
+    assert.equal(observedFlames.id, flames.avatarFlames.id);
+    assert.equal(observedFlames.playerId, flames.avatarFlames.playerId);
+    const cooledDown = await request(host, path + '/avatar-flames', 'POST');
+    assert.equal(cooledDown.avatarFlames.id, flames.avatarFlames.id);
+    assert.equal(cooledDown.version, flames.version);
     await request({}, path + '/lights', 'PUT', { off: true }, 401);
     await request(guests[0], path + '/lights', 'PUT', {}, 400);
     const dark = await request(guests[0], path + '/lights', 'PUT', { off: true });
@@ -135,8 +147,10 @@ async function join(host, name, appearance) {
     assert.deepEqual([nextVote.lastSipRound, nextVote.vote], [2, null]);
 
     const auto = await create({ autoReveal: true, deck: 'custom', customCards: ['S', 'L'] });
-    const other = await join(auto, 'Other');
     const autoPath = '/' + auto.code;
+    const soloFlames = await request(auto, autoPath + '/avatar-flames', 'POST');
+    assert.equal(soloFlames.avatarFlames.playerId, soloFlames.playerId);
+    const other = await join(auto, 'Other');
     await request(auto, autoPath + '/vote', 'PUT', { round: 1, vote: 'S' });
     const automatic = await request(other, autoPath + '/vote', 'PUT', { round: 1, vote: 'L' });
     assert.equal(automatic.revealed, true);
@@ -159,8 +173,9 @@ async function join(host, name, appearance) {
       await new Promise(resolve => setTimeout(resolve, 1500));
     assert.equal((await metrics()).activeRooms, activeBefore - 1, 'Background presence cleanup closes an empty room');
     await request(departing, '/' + departing.code, 'GET', undefined, 404);
+    assert.equal((await request(host, path)).avatarFlames, null, 'Expired avatar flames do not replay');
     assert.equal((await request(host, path)).windowCleaner, null, 'A completed cleaner visit does not replay');
-    console.log('PASS: shared lighting, cleaner visits and expiry, appearances, rejoin, sip rounds, concurrent joins/votes, privacy, permissions, metrics, rounds, automatic reveal, host handoff, presence expiry.');
+    console.log('PASS: shared avatar flames and cooldown, lighting, cleaner visits, appearances, rejoin, sip rounds, concurrent joins/votes, privacy, permissions, metrics, rounds, automatic reveal, host handoff, presence expiry.');
   } finally {
     for (const browser of seats)
       await request(browser, '/' + browser.code + '/players/me', 'DELETE', undefined, 204).catch(() => {});
