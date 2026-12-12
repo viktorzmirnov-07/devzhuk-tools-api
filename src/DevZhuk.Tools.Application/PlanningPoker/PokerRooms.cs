@@ -33,12 +33,14 @@ public sealed class PokerRooms(IPokerRoomStore store)
         room.RemoveInactivePlayers();
         var activePlayers = room.Players.Count;
         var previouslyRevealed = room.Revealed;
+        var lobby = room.TicTacToe;
         var result = operation(activePlayers == 0 ? null : room);
         if (room.Version == previousVersion && !room.PresenceChanged) return new(result);
 
         var revealed = !previouslyRevealed && room.Revealed;
         return new(result, true, room.Players.Count > activePlayers ? joiningVisitor : null,
-            revealed ? 1 : 0, revealed ? room.Players.Count(player => player.Vote is not null) : 0);
+            revealed ? 1 : 0, revealed ? room.Players.Count(player => player.Vote is not null) : 0,
+            Arcade.Completed(lobby, room));
     }, cancellationToken);
 
     public async Task RemoveInactivePlayers(CancellationToken cancellationToken)

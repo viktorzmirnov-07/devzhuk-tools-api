@@ -2,8 +2,8 @@ namespace DevZhuk.Tools.Domain.PlanningPoker;
 
 public sealed partial class PokerRoom
 {
-    private const int AvatarFlameDurationMilliseconds = 3600;
-    private const int AvatarFlameCooldownMilliseconds = 5000;
+    private const int AvatarFlameDurationMilliseconds = 12_000;
+    private const int AvatarFlameCooldownMilliseconds = AvatarFlameDurationMilliseconds + 2_000;
 
     public AvatarFlameSignal? LastAvatarFlames { get; set; }
 

@@ -75,6 +75,7 @@ async function join(host, name, appearance) {
     await request({}, path + '/avatar-flames', 'POST', undefined, 401);
     const flames = await request(guests[0], path + '/avatar-flames', 'POST');
     assert.ok(flames.avatarFlames.id > 0 && flames.avatarFlames.elapsedMs >= 0);
+    const flamesExpireAt = Date.now() + 12_000 - flames.avatarFlames.elapsedMs;
     assert.equal(flames.avatarFlames.playerId, player(players, 'Guest 0').id);
     assert.equal(flames.avatarFlames.playerId, flames.playerId);
     assert.equal(flames.version, players.version + 1);
@@ -84,6 +85,14 @@ async function join(host, name, appearance) {
     const cooledDown = await request(host, path + '/avatar-flames', 'POST');
     assert.equal(cooledDown.avatarFlames.id, flames.avatarFlames.id);
     assert.equal(cooledDown.version, flames.version);
+    assert.equal(players.cabinetOpen, false);
+    await request({}, path + '/cabinet', 'PUT', { open: true }, 401);
+    await request(guests[0], path + '/cabinet', 'PUT', {}, 400);
+    const open = await request(guests[0], path + '/cabinet', 'PUT', { open: true });
+    assert.equal((await request(host, path)).cabinetOpen, true);
+    assert.equal((await request(host, path + '/cabinet', 'PUT', { open: true })).version, open.version);
+    assert.equal((await request(guests[1], path + '/cabinet', 'PUT', { open: false })).cabinetOpen, false);
+    assert.equal((await request(guests[0], path)).cabinetOpen, false);
     await request({}, path + '/lights', 'PUT', { off: true }, 401);
     await request(guests[0], path + '/lights', 'PUT', {}, 400);
     const dark = await request(guests[0], path + '/lights', 'PUT', { off: true });
@@ -173,6 +182,9 @@ async function join(host, name, appearance) {
       await new Promise(resolve => setTimeout(resolve, 1500));
     assert.equal((await metrics()).activeRooms, activeBefore - 1, 'Background presence cleanup closes an empty room');
     await request(departing, '/' + departing.code, 'GET', undefined, 404);
+    // Presence cleanup can finish before the fire. Wait only for the remaining lifetime.
+    const remaining = flamesExpireAt - Date.now();
+    if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining + 50));
     assert.equal((await request(host, path)).avatarFlames, null, 'Expired avatar flames do not replay');
     assert.equal((await request(host, path)).windowCleaner, null, 'A completed cleaner visit does not replay');
     console.log('PASS: shared avatar flames and cooldown, lighting, cleaner visits, appearances, rejoin, sip rounds, concurrent joins/votes, privacy, permissions, metrics, rounds, automatic reveal, host handoff, presence expiry.');

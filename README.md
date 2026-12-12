@@ -1,6 +1,6 @@
 # DevZhuk Tools API
 
-The ASP.NET Core API powers multiplayer Planning Poker for [DevZhuk Tools](https://tools.devzhuk.com/). It manages rooms, player seats, voting rounds, and authenticated usage metrics. It supports SQLite and PostgreSQL.
+The ASP.NET Core API powers multiplayer [Planning Poker](https://tools.devzhuk.com/#poker) for DevZhuk Tools. It manages rooms, voting rounds, player appearances, arcade records and authenticated usage metrics. It supports SQLite and PostgreSQL.
 
 [Frontend repository](https://github.com/viktorzmirnov-07/devzhuk-tools-frontend)
 
@@ -66,15 +66,34 @@ This profile listens on port `5078`. The defaults for the database and login are
 - **Presence.** A browser close signal starts an eight-second grace period. When the signal cannot be sent, the API expires the seat within roughly three minutes of its last heartbeat. An explicit leave releases the seat across that player’s tabs. If the host leaves, the next player becomes host. The room closes after its last seat leaves, and its counts stay available.
 - **Metrics API.** `/api/admin/metrics` uses HTTP Basic authentication with username `admin` and the configured metrics password. The [DevZhuk dashboard](https://devzhuk.com/dashboard) reads the endpoint server-side. The unique-user count reflects participating browser profiles identified by a signed API cookie.
 
-## Test storage and rejoining
+## Arcade games and records
 
-Run the shared regressions against a local API and dedicated test database. The tests create their own rooms and release their seats. The room-rejoin test refuses non-local servers.
+Each browser starts with a private arcade profile that follows the player across rooms. Arcade requests under `/api/poker/rooms/{code}/arcade` require both the room token and the matching visitor cookie.
+
+| Game | What the API tracks | Public ranking |
+| --- | --- | --- |
+| Snake and Brass Blocks | Personal best for each game | Highest score |
+| Tic-tac-toe | Wins, draws and losses | Most wins |
+
+Tic-tac-toe pairs players in join order. Several pairs can play in the same room. The leaderboard shows up to 25 players per game across all rooms. Choosing a public alias opts a player into all three rankings. Removing the alias hides the record and keeps the scores.
+
+The server replays up to 32,768 inputs to verify a new solo best and stores just the score. This checks game rules, though it cannot distinguish a copied run from a human replay. The final Tic-tac-toe move and both records commit together. Games between devices linked to the same profile are unranked.
+
+Players can create a private code to link devices. Store it like a password. The database holds only its hash. Replacing a code invalidates it for future links and keeps existing devices connected. Restoring a profile changes the arcade record used by that browser across rooms. Poker seats and votes stay separate.
+
+SQLite adds the tables at startup. On PostgreSQL, apply `db/planning-poker.sql` as the schema owner before starting the updated API.
+
+## Test storage, rejoining and arcade records
+
+Run the integration tests against a local API and a dedicated test database. They create their own rooms and release their seats. The first two suites together use the 60 room entries allowed per minute. Wait a minute before running the arcade suite against the same server.
 
 ```powershell
 $env:POKER_TEST_API_URL = 'http://127.0.0.1:5081'
 $env:POKER_TEST_ADMIN_PASSWORD = Read-Host 'Local metrics password' -MaskInput
 node tests/storage.cjs
 node tests/room-rejoin.cjs
+Start-Sleep -Seconds 60
+node tests/arcade.cjs
 ```
 
 ## Azure deployment

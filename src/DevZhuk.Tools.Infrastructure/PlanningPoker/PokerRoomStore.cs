@@ -68,6 +68,8 @@ public sealed class PokerRoomStore(PokerDatabase database) : IPokerRoomStore
 
             if (change.NewVisitor is { } visitor)
                 await RecordVisitor(connection, transaction, visitor, cancellationToken);
+            if (change.Duel is { } duel)
+                await ArcadeStore.RecordDuel(database, connection, transaction, duel, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);

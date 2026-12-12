@@ -118,11 +118,20 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
     });
 
     [HttpPut("{code}/backstage")]
-    public Task<IActionResult> SetBackstage(string code, BackstageRequest request) => WithPlayer(code, (room, player) =>
+    public Task<IActionResult> SetBackstage(string code, PositionRequest request) => WithPlayer(code, (room, player) =>
     {
         if (request.Open is not bool open) return BadRequest(new { message = "Choose a door position." });
         if (room.BackstageOpen == open) return Ok(room.Snapshot(player));
         room.BackstageOpen = open;
+        return Updated(room, player);
+    });
+
+    [HttpPut("{code}/cabinet")]
+    public Task<IActionResult> SetCabinet(string code, PositionRequest request) => WithPlayer(code, (room, player) =>
+    {
+        if (request.Open is not bool open) return BadRequest(new { message = "Choose a wall position." });
+        if (room.CabinetOpen == open) return Ok(room.Snapshot(player));
+        room.CabinetOpen = open;
         return Updated(room, player);
     });
 
@@ -138,6 +147,23 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
     [HttpPost("{code}/window-cleaner")]
     public Task<IActionResult> CallWindowCleaner(string code) => WithPlayer(code, (room, player) =>
         room.CallWindowCleaner() ? Updated(room, player) : Ok(room.Snapshot(player)));
+
+    [HttpPost("{code}/confetti")]
+    public Task<IActionResult> Celebrate(string code) => WithPlayer(code, (room, player) =>
+        room.TryCelebrate() ? Updated(room, player) : Ok(room.Snapshot(player)));
+
+    [HttpPost("{code}/tic-tac-toe")]
+    [RequestSizeLimit(1024)]
+    public Task<IActionResult> PlayTicTacToe(string code, TicTacToeRequest request) => WithPlayer(code, (room, player) =>
+        room.PlayTicTacToe(player, request.Action, request.GameId, request.Revision, request.Cell) switch
+        {
+            TicTacToeOutcome.Applied => Updated(room, player),
+            TicTacToeOutcome.AlreadyJoined => Ok(room.Snapshot(player)),
+            TicTacToeOutcome.InvalidRequest => BadRequest(new { message = "Choose a valid tic-tac-toe action and board revision." }),
+            TicTacToeOutcome.StaleBoard => Conflict(new { message = "The board has changed. Check the latest position and try again." }),
+            TicTacToeOutcome.IllegalPlay => Conflict(new { message = "That play is unavailable. Check your seat and turn." }),
+            _ => throw new ArgumentOutOfRangeException(nameof(request))
+        });
 
     [HttpPost("{code}/avatar-flames")]
     public Task<IActionResult> StartAvatarFlames(string code) => WithPlayer(code, (room, player) =>
@@ -219,6 +245,7 @@ public sealed class PokerController(PokerRooms rooms, PokerVisitor visitors, Pok
     public sealed record StoryRequest(int Round, string? Story);
     public sealed record RoundRequest(int Round);
     public sealed record TransferHostRequest(int PlayerId);
-    public sealed record BackstageRequest(bool? Open);
+    public sealed record PositionRequest(bool? Open);
     public sealed record LightsRequest(bool? Off);
+    public sealed record TicTacToeRequest(string? Action, long? GameId = null, long? Revision = null, int? Cell = null);
 }

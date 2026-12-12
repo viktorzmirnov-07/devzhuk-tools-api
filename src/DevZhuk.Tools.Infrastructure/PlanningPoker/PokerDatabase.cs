@@ -17,6 +17,8 @@ public sealed class PokerDatabase : IAsyncDisposable
     public string? FilePath { get; }
     internal string RoomsTable => postgres is null ? "poker_rooms" : "planning_poker.rooms";
     internal string VisitorsTable => postgres is null ? "poker_visitors" : "planning_poker.visitors";
+    internal string Profiles => postgres is null ? "poker_arcade_profiles" : "planning_poker.arcade_profiles";
+    internal string Devices => postgres is null ? "poker_arcade_devices" : "planning_poker.arcade_devices";
     internal string RoomLock => postgres is null ? "" : "FOR UPDATE";
 
     public PokerDatabase(IConfiguration config, IHostEnvironment environment)
@@ -162,6 +164,27 @@ public sealed class PokerDatabase : IAsyncDisposable
             CREATE INDEX IF NOT EXISTS poker_rooms_active_expiry
                 ON poker_rooms(next_presence_expiry) WHERE next_presence_expiry IS NOT NULL;
             CREATE TABLE IF NOT EXISTS poker_visitors (visitor_id TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS poker_arcade_profiles (
+                profile_id text PRIMARY KEY,
+                alias text,
+                alias_key text UNIQUE,
+                code_hash text UNIQUE,
+                snake integer NOT NULL DEFAULT 0,
+                blocks integer NOT NULL DEFAULT 0,
+                wins integer NOT NULL DEFAULT 0,
+                draws integer NOT NULL DEFAULT 0,
+                losses integer NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS poker_arcade_devices (
+                visitor_id text PRIMARY KEY,
+                profile_id text NOT NULL REFERENCES poker_arcade_profiles(profile_id)
+            );
+            CREATE INDEX IF NOT EXISTS arcade_top_snake ON poker_arcade_profiles (snake DESC, alias_key)
+                WHERE alias IS NOT NULL AND snake > 0;
+            CREATE INDEX IF NOT EXISTS arcade_top_blocks ON poker_arcade_profiles (blocks DESC, alias_key)
+                WHERE alias IS NOT NULL AND blocks > 0;
+            CREATE INDEX IF NOT EXISTS arcade_top_wins ON poker_arcade_profiles (wins DESC, alias_key)
+                WHERE alias IS NOT NULL AND (wins > 0 OR draws > 0 OR losses > 0);
             """);
         schema.ExecuteNonQuery();
         transaction.Commit();

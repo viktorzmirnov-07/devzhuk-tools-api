@@ -16,6 +16,7 @@ public class Program
         var development = builder.Environment.IsDevelopment();
         builder.Services.AddSingleton<PokerDatabase>();
         builder.Services.AddSingleton<IPokerRoomStore, PokerRoomStore>();
+        builder.Services.AddSingleton<IArcadeStore, ArcadeStore>();
         builder.Services.AddSingleton<PokerRooms>();
         builder.Services.AddSingleton<PokerVisitor>();
         builder.Services.AddHostedService<RoomPresence>();
@@ -34,6 +35,7 @@ public class Program
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.AddPolicy("Admin", context => RequestLimit(context, 20));
             options.AddPolicy("RoomEntry", context => RequestLimit(context, 60));
+            options.AddPolicy("ArcadeRecovery", context => RequestLimit(context, 20));
         });
 
         var frontendOrigins = new PokerOrigins(config);

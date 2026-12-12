@@ -14,4 +14,4 @@ public sealed record PokerMetrics(long RoomsCreated, long ActiveRooms, long Uniq
     long PlayerSessions, long RoundsRevealed, long VotesRevealed);
 
 public sealed record RoomChange<T>(T Result, bool Save = false, Guid? NewVisitor = null,
-    int RoundsRevealed = 0, int VotesRevealed = 0);
+    int RoundsRevealed = 0, int VotesRevealed = 0, ArcadeDuel? Duel = null);

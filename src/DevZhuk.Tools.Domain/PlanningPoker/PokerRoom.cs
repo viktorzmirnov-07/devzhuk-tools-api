@@ -27,8 +27,10 @@ public sealed partial class PokerRoom
     public string Story { get; set; } = "";
     public bool Revealed { get; set; }
     public bool BackstageOpen { get; set; }
+    public bool CabinetOpen { get; set; }
     public bool LightsOff { get; set; }
     public long? WindowCleanerStartedAt { get; set; }
+    public long? ConfettiStartedAt { get; set; }
     public long Version { get; set; }
     public long ChipTossCount { get; set; }
     public List<ChipToss> ChipTosses { get; init; } = [];
@@ -125,21 +127,20 @@ public sealed partial class PokerRoom
         var now = DateTimeOffset.UtcNow;
         if (Players.RemoveAll(player => PresenceEnds(player) <= now) == 0) return;
 
-        RestoreHost();
-        Version++;
+        PlayersRemoved();
     }
 
     public void RemovePlayer(Player player)
     {
-        Players.Remove(player);
-        RestoreHost();
-        Version++;
+        if (Players.Remove(player)) PlayersRemoved();
     }
 
-    private void RestoreHost()
+    private void PlayersRemoved()
     {
         if (AssignedHostId is int host && Players.All(player => player.Id != host))
             AssignedHostId = null;
+        TicTacToe = TicTacToe?.RetainPlayers(id => Players.Exists(player => player.Id == id));
+        Version++;
     }
 
     public DateTimeOffset NextPresenceExpiry() => Players.Min(PresenceEnds);
@@ -147,6 +148,21 @@ public sealed partial class PokerRoom
     private static DateTimeOffset PresenceEnds(Player player) => player.DisconnectAfter ?? player.LastSeenAt + PresenceTimeout;
 
     private const int CleanerVisitMilliseconds = 7200;
+
+    public bool TryCelebrate()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (ConfettiStartedAt is long previous && now - previous < 8000) return false;
+        ConfettiStartedAt = now;
+        return true;
+    }
+
+    private TimedEffect? ActiveConfetti()
+    {
+        if (ConfettiStartedAt is not long started) return null;
+        var elapsed = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - started);
+        return elapsed < 4000 ? new TimedEffect(started, (int)elapsed) : null;
+    }
 
     public bool CallWindowCleaner()
     {
@@ -167,7 +183,8 @@ public sealed partial class PokerRoom
         Code, GameName, Deck, Version, Round, Story, Revealed, HostId, player.Id, player.Vote,
         Players.Select(p => new PlayerSnapshot(p.Id, p.Name, p.Vote is not null, Revealed ? p.Vote : null,
             p.Appearance, p.Vote is null ? p.LastSipRound : Round, p.SeatIndex))
-            .ToArray(), ChipTossCount, ChipTosses.ToArray(), BackstageOpen, LightsOff, ActiveCleaner(), ActiveAvatarFlames());
+            .ToArray(), ChipTossCount, ChipTosses.ToArray(), BackstageOpen, LightsOff, ActiveCleaner(), ActiveAvatarFlames(),
+            ActiveConfetti(), TicTacToe, CabinetOpen);
 
     private static string HashToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }

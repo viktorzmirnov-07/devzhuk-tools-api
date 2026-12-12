@@ -40,6 +40,29 @@ public sealed class AvatarFlameTests
     }
 
     [Fact]
+    public void ReturningSeatsSeeTheSameFireUntilItBurnsOutAndTheRoomHasTimeToCoolDown()
+    {
+        var room = new PokerRoom { Code = "AAA0000999" };
+        room.Join("Host", null, Guid.NewGuid(), token => token);
+        room.Join("Guest", null, Guid.NewGuid(), token => token);
+        var now = DateTimeOffset.UtcNow;
+        var started = now.AddSeconds(-10).ToUnixTimeMilliseconds();
+        room.LastAvatarFlames = new(started, room.Players[1].Id);
+        var restored = JsonSerializer.Deserialize<PokerRoom>(JsonSerializer.Serialize(room))!;
+        var host = restored.Players[0];
+        var effect = Assert.IsType<AvatarFlameVisit>(restored.Snapshot(host).AvatarFlames);
+        Assert.Equal(started, effect.Id);
+        Assert.True(effect.ElapsedMs >= 10_000);
+        Assert.False(restored.TryStartAvatarFlames(host));
+
+        restored.LastAvatarFlames = new(now.AddSeconds(-12).ToUnixTimeMilliseconds(), host.Id);
+        Assert.Null(restored.Snapshot(host).AvatarFlames);
+        Assert.False(restored.TryStartAvatarFlames(host));
+        restored.LastAvatarFlames = new(now.AddSeconds(-14).ToUnixTimeMilliseconds(), host.Id);
+        Assert.True(restored.TryStartAvatarFlames(host));
+    }
+
+    [Fact]
     public void PersistedRoomsDefaultToNoEffectAndExpiredEffectsDoNotReplay()
     {
         var room = JsonSerializer.Deserialize<PokerRoom>("""{"Code":"AAA0000999"}""")!;
@@ -49,7 +72,7 @@ public sealed class AvatarFlameTests
         var guest = room.Players[1];
         Assert.Null(room.Snapshot(host).AvatarFlames);
 
-        room.LastAvatarFlames = new(DateTimeOffset.UtcNow.AddSeconds(-10).ToUnixTimeMilliseconds(), guest.Id);
+        room.LastAvatarFlames = new(DateTimeOffset.UtcNow.AddSeconds(-30).ToUnixTimeMilliseconds(), guest.Id);
         var restored = JsonSerializer.Deserialize<PokerRoom>(JsonSerializer.Serialize(room))!;
         Assert.Null(restored.Snapshot(restored.Players[0]).AvatarFlames);
         Assert.True(restored.TryStartAvatarFlames(restored.Players[1]));
